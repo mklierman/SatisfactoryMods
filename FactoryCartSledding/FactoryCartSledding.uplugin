@@ -1,9 +1,11 @@
 {
 	"FileVersion": 3,
-	"Version": 1,
-	"VersionName": "1.2.0",
+	"Version": 2,
+	"VersionName": "2.0.0",
+	"SemVersion": "2.0.0",
+	"GameVersion": ">=520140",
 	"FriendlyName": "Factory Cart Sledding",
-	"Description": "",
+	"Description": "Snowboard-feel Factory Cart sledding with carving physics, THPS vert/QuarterPipe transitions, spline grinds, Reverts & Switch riding, Respawns, Tricksit Cams, customizable HUD & keybinds, and automatic offline player/cart cleanup.",
 	"Category": "Modding",
 	"CreatedBy": "SirDigby",
 	"CreatedByURL": "https://ficsit.app/user/4Mpda7UPxKixEB",
@@ -14,13 +16,18 @@
 	"IsBetaVersion": false,
 	"IsExperimentalVersion": false,
 	"Installed": false,
+	"Modules": [
+		{
+			"Name": "FactoryCartSledding",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	],
 	"Plugins": [
 		{
 			"Name": "SML",
 			"Enabled": true,
-			"SemVersion": "^3.12.0"
+			"SemVersion": "^3.12.1"
 		}
-	],
-	"SemVersion": "1.2.0",
-	"GameVersion": ">=491125"
+	]
 }
