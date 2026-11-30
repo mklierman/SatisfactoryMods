@@ -8,6 +8,7 @@
 #include "Buildables/FGBuildableConveyorBelt.h"
 #include "Buildables/FGBuildableConveyorBase.h"
 #include "FGFactoryConnectionComponent.h"
+#include "FGRecipe.h"
 #include <Buildables/FGBuildableDockingStation.h>
 #include <Kismet/GameplayStatics.h>
 #include "Equipment/FGBuildGunDismantle.h"
@@ -272,7 +273,7 @@ void FDirectToSplitterModule::HandleLeftoverBelts(AFGBuildable* conveyorAttachme
 
 void FDirectToSplitterModule::HandleExistingSnappedOn(AFGBuildable* conveyorAttachment)
 {
-	if (conveyorAttachment)
+	if (IsValid(conveyorAttachment) && conveyorAttachment->HasAuthority() && !conveyorAttachment->GetBlueprintDesigner())
 	{
 		auto className = conveyorAttachment->GetClass()->GetName();
 		if (className.StartsWith("Build_ABConveyorCap") || className.StartsWith("Build_ABPipeCap"))
@@ -286,51 +287,51 @@ void FDirectToSplitterModule::HandleExistingSnappedOn(AFGBuildable* conveyorAtta
 			if (factoryConn && IsSnappedOn(factoryConn))
 			{
 				auto otherConn = factoryConn->GetConnection();
+				if (otherConn->GetOuterBlueprintDesigner())
+				{
+					continue;
+				}
+
 				auto otherConnOwnerName = otherConn->GetOwner()->GetName();
 				if (otherConnOwnerName.StartsWith("Build_ABConveyorCap") || otherConnOwnerName.StartsWith("Build_ABPipeCap"))
 				{
 					continue;
 				}
-				factoryConn->ClearConnection();
-				auto connLoc = factoryConn->GetComponentLocation();
-				auto otherLoc = otherConn->GetComponentLocation();
-				auto distance = FVector::Distance(connLoc, otherLoc);
-				distance = FMath::RoundToDouble(distance);
-				auto offset = FDTS_ConfigStruct::GetActiveConfig(conveyorAttachment->GetWorld()).SnapOffset * 100.f / 2;
-
-				//Mk6 belt blueprint class
-				UClass* beltClass = LoadObject<UClass>(NULL, TEXT("/Game/FactoryGame/Buildable/Factory/ConveyorBeltMk6/Build_ConveyorBeltMk6.Build_ConveyorBeltMk6_C"));
-				auto Transform1 = conveyorAttachment->GetActorLocation();
-				auto OtherLocation = otherConn->GetOwner()->GetActorLocation();
-				//auto Location = Transform1 - OtherLocation; // Has to be moved physically away so it doesn't get auto-merged
-				//FVector Midpoint = UKismetMathLibrary::VLerp(Transform1, OtherLocation, 0.5f);
-				FTransform TF = conveyorAttachment->GetActorTransform();
-				
-				TF.SetLocation(otherLoc);
-
-				//TF.SetScale3D(FVector(0.0000001, 0.0000001, 0.0000001));
-
-				AFGBuildableSubsystem* Subsystem = AFGBuildableSubsystem::Get(conveyorAttachment);
-				auto beltActor = Subsystem->BeginSpawnBuildable(beltClass, TF);
-
-				beltActor->FinishSpawning(TF);
-				auto belt = Cast<AFGBuildableConveyorBelt>(beltActor);
-				if (belt)
+				UClass* beltClass = LoadClass<AFGBuildableConveyorBelt>(nullptr, TEXT("/Game/FactoryGame/Buildable/Factory/ConveyorBeltMk6/Build_ConveyorBeltMk6.Build_ConveyorBeltMk6_C"));
+				UClass* recipeClass = LoadClass<UFGRecipe>(nullptr, TEXT("/DirectToSplitter/SnapOn_Recipe.SnapOn_Recipe_C"));
+				FTransform beltTransform = conveyorAttachment->GetActorTransform();
+				beltTransform.SetLocation(otherConn->GetComponentLocation());
+				AFGBuildableSubsystem* subsystem = AFGBuildableSubsystem::Get(conveyorAttachment);
+				if (!subsystem || !beltClass || !recipeClass)
 				{
+					continue;
+				}
+
+				if (auto belt = Cast<AFGBuildableConveyorBelt>(subsystem->BeginSpawnBuildable(beltClass, beltTransform)))
+				{
+					if (auto otherBuildable = otherConn->GetOuterBuildable(); otherBuildable && otherBuildable->GetBlueprintProxy() == conveyorAttachment->GetBlueprintProxy())
+					{
+						belt->SetBlueprintProxy(conveyorAttachment->GetBlueprintProxy());
+					}
+					belt->FinishSpawning(beltTransform);
 					belt->mLength = 200;
-					UClass* recipeClass = LoadObject<UClass>(NULL, TEXT("/DirectToSplitter/SnapOn_Recipe.SnapOn_Recipe_C"));
 					belt->SetBuiltWithRecipe(recipeClass);
-					if (factoryConn->CanConnectTo(belt->GetConnection0()))
+					factoryConn->ClearConnection();
+					if (factoryConn->CanConnectTo(belt->GetConnection0()) && otherConn->CanConnectTo(belt->GetConnection1()))
 					{
 						factoryConn->SetConnection(belt->GetConnection0());
 						otherConn->SetConnection(belt->GetConnection1());
 					}
-					else if (factoryConn->CanConnectTo(belt->GetConnection1()))
+					else if (factoryConn->CanConnectTo(belt->GetConnection1()) && otherConn->CanConnectTo(belt->GetConnection0()))
 					{
 						factoryConn->SetConnection(belt->GetConnection1());
 						otherConn->SetConnection(belt->GetConnection0());
 					}
-					
+					else
+					{
+						factoryConn->SetConnection(otherConn);
+						belt->Destroy();
+					}
 				}
 			}
 		}
