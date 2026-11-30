@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "1.0.0",
+	"VersionName": "1.1.0",
 	"FriendlyName": "Waste Cannon",
 	"Description": "",
 	"Category": "Modding",
@@ -18,11 +18,11 @@
 		{
 			"Name": "SML",
 			"Enabled": true,
-			"SemVersion": "^3.12.0"
+			"SemVersion": "^3.12.1"
 		}
 	],
-	"SemVersion": "1.0.0",
-	"GameVersion": ">=502094",
+	"SemVersion": "1.1.0",
+	"GameVersion": ">=520140",
 	"Modules": [
 		{
 			"Name": "WasteCannon",
