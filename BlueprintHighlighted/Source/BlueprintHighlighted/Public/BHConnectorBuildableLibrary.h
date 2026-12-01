@@ -4,10 +4,12 @@
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "Buildables/FGBuildableFactory.h"
 #include "Equipment/FGBuildGunDismantle.h"
+#include "FGFactoryBlueprintTypes.h"
 #include "BHConnectorBuildableLibrary.generated.h"
 
 class AFGBuildable;
 class AFGBuildableWire;
+class AFGBlueprintSubsystem;
 class UFGCircuitConnectionComponent;
 
 /**
@@ -76,6 +78,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "BlueprintHighlighted", meta = (WorldContext = "WorldContextObject"))
 	static void AllowLiftAttachmentsInBlueprints(UObject* WorldContextObject);
+
+	UFUNCTION(BlueprintCallable, Category = "BlueprintHighlighted")
+	static bool TryWriteBlueprint(AFGBlueprintSubsystem* BlueprintSubsystem, const FBlueprintRecord& Record,
+		const FTransform& BlueprintOrigin, const TArray<AFGBuildable*>& Buildables, FIntVector Dimensions, bool bOverwriteConfirmed);
 
 	UFUNCTION(BlueprintCallable, Category = "BlueprintHighlighted")
 	static AActor* GetFirstHighlightedDismantleActor(UFGBuildGunStateDismantle* DismantleState);
