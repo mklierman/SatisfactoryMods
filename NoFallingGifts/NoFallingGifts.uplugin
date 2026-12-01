@@ -1,8 +1,8 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "1.1.0",
-	"SemVersion": "1.1.0",
+	"VersionName": "1.2.0",
+	"SemVersion": "1.2.0",
 	"FriendlyName": "No Falling Gifts",
 	"Description": "Prevents Ficsmas Gifts falling from the sky",
 	"Category": "Modding",
@@ -19,8 +19,8 @@
 		{
 			"Name": "SML",
 			"Enabled": true,
-			"SemVersion": "^3.12.0"
+			"SemVersion": "^3.12.1"
 		}
 	],
-	"GameVersion": ">=491125"
+	"GameVersion": ">=520140"
 }

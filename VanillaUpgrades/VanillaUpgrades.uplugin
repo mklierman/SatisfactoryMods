@@ -1,7 +1,7 @@
 {
 	"FileVersion": 3,
 	"Version": 1,
-	"VersionName": "1.1.5",
+	"VersionName": "1.2.0",
 	"FriendlyName": "Vanilla Upgrades",
 	"Description": "Upgrade your existing base-game machines via MAM Research trees!",
 	"Category": "Modding",
@@ -18,7 +18,7 @@
 		{
 			"Name": "SML",
 			"Enabled": true,
-			"SemVersion": "^3.12.0"
+			"SemVersion": "^3.12.1"
 		}
 	],
 	"Modules": [
@@ -28,6 +28,6 @@
 			"LoadingPhase": "Default"
 		}
 	],
-	"SemVersion": "1.1.5",
-	"GameVersion": ">=491125"
+	"SemVersion": "1.2.0",
+	"GameVersion": ">=520140"
 }
