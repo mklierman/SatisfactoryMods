@@ -14,6 +14,7 @@
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableConveyorAttachment.h"
 #include "Buildables/FGBuildableConveyorLift.h"
+#include "Buildables/FGBuildableFloodlight.h"
 #include "Buildables/FGBuildablePassthrough.h"
 #include "Buildables/FGBuildablePipeBase.h"
 #include "FGConnectionComponent.h"
@@ -643,6 +644,17 @@ AFGBuildable* UBHConnectorBuildableLibrary::SpawnConnectorBuildableCopy(
 		if (AFGBuildablePassthroughBase* NewPassthrough = Cast<AFGBuildablePassthroughBase>(NewBuildable))
 		{
 			NewPassthrough->SetSnappedBuildingThickness_BeforeBeginPlay(OriginalPassthrough->GetSnappedBuildingThickness());
+		}
+	}
+
+	if (AFGBuildableFloodlight* OriginalFloodlight = Cast<AFGBuildableFloodlight>(BuildableToCopy))
+	{
+		if (AFGBuildableFloodlight* NewFloodlight = Cast<AFGBuildableFloodlight>(NewBuildable))
+		{
+			if (const FIntProperty* FixtureAngle = FindFProperty<FIntProperty>(AFGBuildableFloodlight::StaticClass(), TEXT("mFixtureAngle")))
+			{
+				NewFloodlight->SetFixtureAngle(FixtureAngle->GetPropertyValue_InContainer(OriginalFloodlight));
+			}
 		}
 	}
 
