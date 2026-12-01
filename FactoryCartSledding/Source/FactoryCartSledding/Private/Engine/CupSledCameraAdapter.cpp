@@ -115,7 +115,11 @@ void FCupSledCameraAdapter::AcquireHooks()
 				    // Default bindings: MMB orbits chase cam; LMB+mouse flips cart; RMB+mouse grabs; Ctrl+mouse picks grind stance.
 				    if (!bUIBlocking)
 				    {
-					    if (FGPC->IsInputKeyDown(OrbitKey))
+					    if (Adapter->IsExternalAimMode())
+					    {
+						    Adapter->AccumulateLookDelta(Delta);
+					    }
+					    else if (FGPC->IsInputKeyDown(OrbitKey))
 					    {
 						    Adapter->AccumulateLookDelta(Delta);
 					    }
@@ -342,6 +346,15 @@ void FCupSledCameraAdapter::SetLastLocalCartState(bool bSpaceHeld, bool bAirborn
 	bLastMenuOrUIOpen = bMenuOrUIOpen;
 }
 
+void FCupSledCameraAdapter::SetExternalAimMode(bool bEnabled, float AdsZoomAlpha, float InAdsArmPullCm,
+                                               float InAdsFovDeltaDeg)
+{
+	bExternalAimMode = bEnabled;
+	ExternalAdsZoomAlpha = bEnabled ? FMath::Clamp(AdsZoomAlpha, 0.0f, 1.0f) : 0.0f;
+	ExternalAdsArmPullCm = FMath::Clamp(InAdsArmPullCm, 0.0f, 220.0f);
+	ExternalAdsFovDeltaDeg = FMath::Clamp(InAdsFovDeltaDeg, 0.0f, 35.0f);
+}
+
 bool FCupSledCameraAdapter::ShouldBlockLeaveVehicle() const
 {
 	return bLastSpaceHeld || bLastAirborne || bLastGrinding || bLastMenuOrUIOpen;
@@ -490,8 +503,8 @@ void FCupSledCameraAdapter::UpdateLocalCamera(AFGWheeledVehicle* Cart, const Cup
 	CamIn.bIsGrinding = SimState.bIsGrinding;
 	CamIn.bInVertMode = SimState.bOnVertRamp || SimState.bInVertAir;
 	CamIn.bSpaceHeld = Input.bSpaceHeld || Input.bBarrelRollHeld;
-	CamIn.bAirTrickCameraLock =
-	    (Input.bSpaceHeld || Input.bBarrelRollHeld) && (SimState.bEffectivelyAirborne || SimState.bIsGrinding);
+	CamIn.bAirTrickCameraLock = !bExternalAimMode && (Input.bSpaceHeld || Input.bBarrelRollHeld) &&
+	                            (SimState.bEffectivelyAirborne || SimState.bIsGrinding);
 	CamIn.bRidingSwitch = SimState.bRidingSwitch;
 	CamIn.LookDeltaYawDeg = PendingLookDeltaDeg.X;
 	CamIn.LookDeltaPitchDeg = PendingLookDeltaDeg.Y;
@@ -523,16 +536,24 @@ void FCupSledCameraAdapter::UpdateLocalCamera(AFGWheeledVehicle* Cart, const Cup
 	const float SafeDt = FMath::Max(DeltaTime, 0.0f);
 	PunchFovDeg = FMath::FInterpTo(PunchFovDeg, 0.0f, SafeDt, 11.0f);
 	PunchPivotDipCm = FMath::FInterpTo(PunchPivotDipCm, 0.0f, SafeDt, 12.0f);
+	SmoothedAimShoulderAlpha =
+	    FMath::FInterpTo(SmoothedAimShoulderAlpha, bExternalAimMode ? 1.0f : 0.0f, SafeDt, 12.0f);
+	SmoothedAdsZoomAlpha = FMath::FInterpTo(
+	    SmoothedAdsZoomAlpha, bExternalAimMode ? FMath::Clamp(ExternalAdsZoomAlpha, 0.0f, 1.0f) : 0.0f, SafeDt, 14.0f);
 
-	const FVector DesiredPivotWorld(CamOut.PivotWorldPosition.X, CamOut.PivotWorldPosition.Y,
-	                                CamOut.PivotWorldPosition.Z + static_cast<double>(PunchPivotDipCm));
 	const FRotator ArmRot(EffectiveArmPitchDeg, EffectiveArmYawDeg + static_cast<double>(PreviewOrbitYawOffsetDeg),
 	                      0.0);
+	const FVector AimRightVec = FVector::CrossProduct(FVector::UpVector, ArmRot.Vector()).GetSafeNormal();
+	const FVector DesiredPivotWorld(
+	    CamOut.PivotWorldPosition.X + AimRightVec.X * (42.0 * static_cast<double>(SmoothedAimShoulderAlpha)),
+	    CamOut.PivotWorldPosition.Y + AimRightVec.Y * (42.0 * static_cast<double>(SmoothedAimShoulderAlpha)),
+	    CamOut.PivotWorldPosition.Z + static_cast<double>(PunchPivotDipCm));
 	LastAppliedArmRot = ArmRot;
 	LastPitchMinDeg = static_cast<float>(Config.CameraFreeLookPitchMinDeg);
 	LastPitchMaxDeg = static_cast<float>(Config.CameraFreeLookPitchMaxDeg);
 	const float SpeedArmDeltaCm = static_cast<float>(CamOut.ArmLengthCm - Config.CameraArmLengthCm);
-	const float ZoomedArmLength = FMath::Clamp(UserZoomArmLengthCm + SpeedArmDeltaCm, 180.0f, 1100.0f);
+	const float ZoomedArmLength = FMath::Clamp(
+	    UserZoomArmLengthCm + SpeedArmDeltaCm - (ExternalAdsArmPullCm * SmoothedAdsZoomAlpha), 180.0f, 1100.0f);
 	const float DesiredArmLength = FMath::Max(kMinRearCollisionArmCm, ZoomedArmLength);
 	float TargetArmLength = DesiredArmLength;
 
@@ -576,9 +597,12 @@ void FCupSledCameraAdapter::UpdateLocalCamera(AFGWheeledVehicle* Cart, const Cup
 	SpringArm->SetWorldLocation(DesiredPivotWorld);
 	SpringArm->SetWorldRotation(ArmRot);
 	SpringArm->TargetArmLength = SmoothedArmLength;
-	Camera->SetFieldOfView(FMath::Clamp(static_cast<float>(CamOut.FovDeg) + PunchFovDeg, 60.0f, 145.0f));
+	Camera->SetFieldOfView(
+	    FMath::Clamp(static_cast<float>(CamOut.FovDeg) + PunchFovDeg - (ExternalAdsFovDeltaDeg * SmoothedAdsZoomAlpha),
+	                 50.0f, 145.0f));
 	// Re-evaluate spring arm child camera transform before UpdateCameraManager reads it this frame.
 	SpringArm->TickComponent(DeltaTime, ELevelTick::LEVELTICK_All, nullptr);
+	LastAppliedCameraWorldPos = Camera->GetComponentLocation();
 }
 
 void FCupSledCameraAdapter::RestoreDefaultCamera(AFGWheeledVehicle* Cart)
@@ -612,6 +636,10 @@ void FCupSledCameraAdapter::RestoreDefaultCamera(AFGWheeledVehicle* Cart)
 
 	PunchFovDeg = 0.0f;
 	PunchPivotDipCm = 0.0f;
+	bExternalAimMode = false;
+	ExternalAdsZoomAlpha = 0.0f;
+	SmoothedAimShoulderAlpha = 0.0f;
+	SmoothedAdsZoomAlpha = 0.0f;
 
 	if (ActiveCart.Get() == Cart)
 	{

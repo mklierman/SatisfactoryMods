@@ -496,6 +496,19 @@ void FCupSledVisualAdapter::SyncCustomization(AFGWheeledVehicle* Cart)
 	}
 }
 
+UStaticMeshComponent* FCupSledVisualAdapter::FindVisualSledMesh(const AFGWheeledVehicle* Cart) const
+{
+	if (!IsValid(Cart))
+	{
+		return nullptr;
+	}
+	if (const FVisualEntry* Entry = VisualEntries.Find(Cart))
+	{
+		return Entry->SledMesh.Get();
+	}
+	return nullptr;
+}
+
 UAnimSequence* FCupSledVisualAdapter::LoadPoseAsset(CupSled::Core::EPioneerPoseId Pose)
 {
 	if (Pose == CupSled::Core::EPioneerPoseId::DefaultSit || Pose == CupSled::Core::EPioneerPoseId::TPose)

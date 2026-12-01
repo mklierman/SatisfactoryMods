@@ -29,6 +29,7 @@ class FCupSledVisualAdapter
 	static bool IsVanillaVehicleSimDisabled(AFGWheeledVehicle* Cart);
 
 	UStaticMeshComponent* AttachOrGetVisualSled(AFGWheeledVehicle* Cart);
+	UStaticMeshComponent* FindVisualSledMesh(const AFGWheeledVehicle* Cart) const;
 
 	void SyncCustomization(AFGWheeledVehicle* Cart);
 

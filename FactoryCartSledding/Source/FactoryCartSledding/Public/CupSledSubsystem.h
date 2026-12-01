@@ -111,6 +111,22 @@ class FACTORYCARTSLEDDING_API UCupSledSubsystem : public UTickableWorldSubsystem
 		return CameraAdapter.Get();
 	}
 
+	void SetExternalAimMode(bool bEnabled, float AdsZoomAlpha = 0.0f, float InAdsArmPullCm = 90.0f,
+	                        float InAdsFovDeltaDeg = 14.0f);
+	bool IsExternalAimMode() const
+	{
+		return bExternalAimMode;
+	}
+	int32 GetLocalSessionScore() const
+	{
+		return LocalComboState.SessionScore;
+	}
+	bool TrySpendLocalSessionScore(int32 Points);
+	void ApplyExternalTrickScorePenalty(int32 ActiveBaseDrain, int32 SessionScoreDrain);
+	bool GetSummitStartLocation(FVector& OutLocation) const;
+	UStaticMeshComponent* GetVisualSledMesh(const AFGWheeledVehicle* Cart) const;
+	AFGWheeledVehicle* GetLocalDrivenSled() const;
+
 	void AccumulateGrabMouseDelta(const FVector2D& Delta);
 	void AccumulateFlipMouseDelta(const FVector2D& Delta);
 	void AccumulateGrindMouseDelta(const FVector2D& Delta);
@@ -572,4 +588,5 @@ class FACTORYCARTSLEDDING_API UCupSledSubsystem : public UTickableWorldSubsystem
 
 	bool bDebugDraw = false;
 	bool bDevMenuUnlocked = false;
+	bool bExternalAimMode = false;
 };

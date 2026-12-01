@@ -44,6 +44,21 @@ class FCupSledCameraAdapter
 		return bLastGrinding;
 	}
 
+	void SetExternalAimMode(bool bEnabled, float AdsZoomAlpha = 0.0f, float InAdsArmPullCm = 90.0f,
+	                        float InAdsFovDeltaDeg = 14.0f);
+	bool IsExternalAimMode() const
+	{
+		return bExternalAimMode;
+	}
+	FRotator GetLastAppliedArmRot() const
+	{
+		return LastAppliedArmRot;
+	}
+	FVector GetLastAppliedCameraWorldPos() const
+	{
+		return LastAppliedCameraWorldPos;
+	}
+
   private:
 	CupSled::Core::FSledCameraState CamState{};
 	FVector2D PendingLookDeltaDeg = FVector2D::ZeroVector;
@@ -52,6 +67,13 @@ class FCupSledCameraAdapter
 	bool bLastAirborne = false;
 	bool bLastGrinding = false;
 	bool bLastMenuOrUIOpen = false;
+	bool bExternalAimMode = false;
+	float ExternalAdsZoomAlpha = 0.0f;
+	float ExternalAdsArmPullCm = 90.0f;
+	float ExternalAdsFovDeltaDeg = 14.0f;
+	float SmoothedAimShoulderAlpha = 0.0f;
+	float SmoothedAdsZoomAlpha = 0.0f;
+	FVector LastAppliedCameraWorldPos = FVector::ZeroVector;
 	float SavedArmLength = 0.0f;
 	float SmoothedArmLength = 460.0f;
 	float UserZoomArmLengthCm = 460.0f;

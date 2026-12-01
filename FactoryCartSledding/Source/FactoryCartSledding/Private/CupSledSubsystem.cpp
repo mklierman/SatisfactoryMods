@@ -692,6 +692,82 @@ bool UCupSledSubsystem::IsTrackedSled(const AFGWheeledVehicle* Cart) const
 	return CartToIdMap.Contains(const_cast<AFGWheeledVehicle*>(Cart));
 }
 
+void UCupSledSubsystem::SetExternalAimMode(bool bEnabled, float AdsZoomAlpha, float InAdsArmPullCm,
+                                           float InAdsFovDeltaDeg)
+{
+	if (bEnabled && !bExternalAimMode)
+	{
+		bWasLocalGrabHeld = false;
+		bWasLocalFlipHeld = false;
+		GrabMouseAccum = FVector2D::ZeroVector;
+		FlipMouseAccum = FVector2D::ZeroVector;
+		CupSled::Core::ResetRevertCircleGesture(RevertGestureState);
+		PendingRevertDir = 0;
+	}
+	bExternalAimMode = bEnabled;
+	if (CameraAdapter)
+	{
+		CameraAdapter->SetExternalAimMode(bEnabled, AdsZoomAlpha, InAdsArmPullCm, InAdsFovDeltaDeg);
+	}
+}
+
+bool UCupSledSubsystem::TrySpendLocalSessionScore(int32 Points)
+{
+	if (Points <= 0 || LocalComboState.SessionScore < Points)
+	{
+		return false;
+	}
+	LocalComboState.SessionScore -= Points;
+	return true;
+}
+
+void UCupSledSubsystem::ApplyExternalTrickScorePenalty(int32 ActiveBaseDrain, int32 SessionScoreDrain)
+{
+	if (ActiveBaseDrain > 0 && LocalComboState.bComboActive)
+	{
+		LocalComboState.BasePoints = FMath::Max(0, LocalComboState.BasePoints - ActiveBaseDrain);
+		if (LocalComboState.BasePoints == 0)
+		{
+			LocalComboState.Multiplier = FMath::Max(1, LocalComboState.Multiplier);
+		}
+	}
+	if (SessionScoreDrain > 0)
+	{
+		LocalComboState.SessionScore = FMath::Max(0, LocalComboState.SessionScore - SessionScoreDrain);
+	}
+}
+
+bool UCupSledSubsystem::GetSummitStartLocation(FVector& OutLocation) const
+{
+	TArray<ACupSledRespawnPointBuildable*> Points;
+	GetWorldRespawnPoints(Points);
+	if (Points.Num() == 0)
+	{
+		return false;
+	}
+	// GetWorldRespawnPoints sorts bIsSummitStart first, then OrderIndex, then highest Z.
+	OutLocation = Points[0]->GetActorLocation();
+	return true;
+}
+
+UStaticMeshComponent* UCupSledSubsystem::GetVisualSledMesh(const AFGWheeledVehicle* Cart) const
+{
+	return VisualAdapter ? VisualAdapter->FindVisualSledMesh(Cart) : nullptr;
+}
+
+AFGWheeledVehicle* UCupSledSubsystem::GetLocalDrivenSled() const
+{
+	for (const auto& Pair : TrackedSleds)
+	{
+		AFGWheeledVehicle* Cart = Pair.Value.Cart.Get();
+		if (IsValid(Cart) && !Cart->IsActorBeingDestroyed() && Cart->HasActiveDriver() && Cart->IsLocallyControlled())
+		{
+			return Cart;
+		}
+	}
+	return nullptr;
+}
+
 void UCupSledSubsystem::HandlePhysScenePreTick(FPhysScene_Chaos* /*PhysScene*/, float /*DeltaTime*/)
 {
 	DrainSimOutputs();
@@ -1347,7 +1423,7 @@ CupSled::Core::FSledInputState UCupSledSubsystem::GatherCartInput(AFGWheeledVehi
 
 	// Grab Modifier (default C + Mouse direction, no click needed)
 	const bool bGrabKeyDown = FCupSledCameraAdapter::IsModifierKeyDown(FGPC, ResolvedKeys.GrabModifier);
-	const bool bGrabDown = bGrabKeyDown && !bEditorHovered;
+	const bool bGrabDown = !bExternalAimMode && bGrabKeyDown && !bEditorHovered;
 	const bool bCanGrab = bGrabDown && Entry.LatestSimState.bEffectivelyAirborne && !Entry.LatestSimState.bIsGrinding &&
 	                      !Entry.LatestSimState.bIsWipedOut;
 
@@ -1371,7 +1447,7 @@ CupSled::Core::FSledInputState UCupSledSubsystem::GatherCartInput(AFGWheeledVehi
 	// Mouse Click (LMB) + Mouse direction: Cart Flip tricks (Kickflip, Pop Shuv-It, 360 Flip) + release to Catch.
 	const bool bFlipKeyDown =
 	    (ResolvedKeys.FlipTrickModifier.IsValid() && FGPC->IsInputKeyDown(ResolvedKeys.FlipTrickModifier));
-	const bool bFlipDown = bFlipKeyDown && !bEditorHovered;
+	const bool bFlipDown = !bExternalAimMode && bFlipKeyDown && !bEditorHovered;
 	const bool bCanCartFlip = bFlipDown && Entry.LatestSimState.bEffectivelyAirborne &&
 	                          !Entry.LatestSimState.bIsGrinding && !Entry.LatestSimState.bIsWipedOut;
 
@@ -4169,6 +4245,13 @@ void UCupSledSubsystem::TickPersonalSledsOnAuthority()
 		return;
 	}
 
+	TSet<const AFGCharacterPlayer*> ActiveOnlineChars;
+	TSet<const APlayerState*> ActivePlayerStates;
+	int32 TotalPCs = 0;
+	int32 PossessedPCs = 0;
+	GatherActiveOnlineCharacters(World, ActiveOnlineChars, ActivePlayerStates, TotalPCs, PossessedPCs);
+
+	TArray<AFGWheeledVehicle*> SledsToDestroy;
 	for (auto It = PersonalSleds.CreateIterator(); It; ++It)
 	{
 		AFGCharacterPlayer* OwnerPlayer = It.Key().Get();
@@ -4179,13 +4262,38 @@ void UCupSledSubsystem::TickPersonalSledsOnAuthority()
 			It.RemoveCurrent();
 			continue;
 		}
-		const bool bOwnerValid = IsValid(OwnerPlayer) && !OwnerPlayer->IsActorBeingDestroyed();
-		const bool bOwnerOfflineOrGone =
-		    !bOwnerValid || (!OwnerPlayer->IsPossessed() && OwnerPlayer->GetController() == nullptr);
-		if (bOwnerOfflineOrGone)
+
+		const AFGCharacterPlayer* CurDriver = Sled->GetDriver();
+		const bool bSledControlled = Sled->HasActiveDriver() || Sled->GetController() != nullptr;
+		const bool bSledHasOnlineDriver =
+		    IsValid(CurDriver) && (ActiveOnlineChars.Contains(CurDriver) || bSledControlled);
+		const bool bInWipeout = IsCartInActiveRagdollWipeout(Sled);
+
+		CupSled::Core::FPersonalSledOwnerState OwnerState;
+		OwnerState.bOwnerValid = IsValid(OwnerPlayer);
+		OwnerState.bOwnerBeingDestroyed = OwnerState.bOwnerValid && OwnerPlayer->IsActorBeingDestroyed();
+		OwnerState.bOwnerInActiveOnlineSet = OwnerState.bOwnerValid && ActiveOnlineChars.Contains(OwnerPlayer);
+		OwnerState.bOwnerHasController = OwnerState.bOwnerValid && (OwnerPlayer->GetController() != nullptr);
+		OwnerState.bOwnerIsPossessed = OwnerState.bOwnerValid && OwnerPlayer->IsPossessed();
+		const APlayerState* OwnerPS = OwnerState.bOwnerValid ? OwnerPlayer->GetPlayerState() : nullptr;
+		OwnerState.bOwnerHasActivePlayerState = (OwnerPS != nullptr && ActivePlayerStates.Contains(OwnerPS));
+		OwnerState.bOwnerDrivingThisSled = OwnerState.bOwnerValid && (CurDriver == OwnerPlayer) && bSledControlled;
+		OwnerState.bSledHasAnyOnlineDriver = bSledHasOnlineDriver;
+		OwnerState.bSledInActiveRagdollWipeout = bInWipeout;
+
+		if (CupSled::Core::ShouldDestroyPersonalSledForOfflineOwner(OwnerState))
 		{
 			It.RemoveCurrent();
-			DestroyFactoryCartCleanlyOnAuthority(Sled);
+			SledsToDestroy.Add(Sled);
+			continue;
+		}
+		if (!OwnerState.bOwnerValid || OwnerState.bOwnerBeingDestroyed)
+		{
+			if (!bInWipeout)
+			{
+				Sled->ClearFlags(RF_Transient);
+				It.RemoveCurrent();
+			}
 			continue;
 		}
 		if (!OwnerPlayer->IsAliveAndWell())
@@ -4195,23 +4303,33 @@ void UCupSledSubsystem::TickPersonalSledsOnAuthority()
 			It.RemoveCurrent();
 			continue;
 		}
-		if (!Sled->HasActiveDriver() && Sled->GetGameTimeSinceCreation() > 0.35f && !IsCartInActiveRagdollWipeout(Sled))
+		if (!Sled->HasActiveDriver() && Sled->GetGameTimeSinceCreation() > 0.35f && !bInWipeout)
 		{
-			if (ReturnGolfCartToPlayerInventory(OwnerPlayer, Record.bIsGold, Record.bCameFromArmsSlot))
+			const bool bIsGold = Record.bIsGold;
+			const bool bFromArms = Record.bCameFromArmsSlot;
+			It.RemoveCurrent();
+			if (ReturnGolfCartToPlayerInventory(OwnerPlayer, bIsGold, bFromArms))
 			{
 				if (const uint32* FoundId = CartToIdMap.Find(Sled))
 				{
 					UntrackCart(*FoundId, Sled, false);
 				}
-				Sled->Destroy();
+				if (IsValid(Sled))
+				{
+					Sled->Destroy();
+				}
 			}
 			else
 			{
 				// Inventory full: leave sled cleanly in-world and persist it on save.
 				Sled->ClearFlags(RF_Transient);
 			}
-			It.RemoveCurrent();
 		}
+	}
+
+	for (AFGWheeledVehicle* DeadSled : SledsToDestroy)
+	{
+		DestroyFactoryCartCleanlyOnAuthority(DeadSled);
 	}
 }
 
@@ -4397,8 +4515,10 @@ void UCupSledSubsystem::QuickMountOrStowSledOnAuthority(AFGCharacterPlayer* Play
 			}
 			else
 			{
-				// Inventory full: remount existing personal sled rather than spawning a duplicate.
-				if (OldCart->DriverEnter(Player))
+				// Inventory full: remount existing personal sled only if nearby so we never teleport across the map.
+				const bool bOldCartNearby = FVector::DistSquared(OldCart->GetActorLocation(),
+				                                                 Player->GetActorLocation()) <= FMath::Square(600.0);
+				if (bOldCartNearby && OldCart->DriverEnter(Player))
 				{
 					FPersonalSledRecord ReusedRec;
 					ReusedRec.Cart = OldCart;
@@ -4447,6 +4567,13 @@ void UCupSledSubsystem::QuickMountOrStowSledOnAuthority(AFGCharacterPlayer* Play
 	{
 		ReturnGolfCartToPlayerInventory(Player, bIsGold, bFromArms);
 		return;
+	}
+
+	const FVector ActualSpawnLoc = NewCart->GetActorLocation();
+	if (FVector::DistSquared(ActualSpawnLoc, SpawnLoc) > FMath::Square(250.0) ||
+	    ActualSpawnLoc.Z < Player->GetActorLocation().Z - 60.0)
+	{
+		NewCart->SetActorLocationAndRotation(SpawnLoc, SpawnRot, false, nullptr, ETeleportType::TeleportPhysics);
 	}
 
 	TryRegisterCart(NewCart);
@@ -5391,6 +5518,9 @@ bool UCupSledSubsystem::CleanupOfflineCharacterOnAuthority(AFGCharacterPlayer* O
 	const APlayerState* CharPS = OfflineChar->GetPlayerState();
 	Cand.bHasActivePlayerState = (CharPS != nullptr && ActivePlayerStates.Contains(CharPS));
 	Cand.bInActiveRagdollWipeout = IsDriverInActiveRagdollWipeout(OfflineChar);
+	const AFGDriveablePawn* DrivenVeh = OfflineChar->GetDrivenVehicle();
+	Cand.bDrivingActiveVehicle = IsValid(DrivenVeh) && !DrivenVeh->IsActorBeingDestroyed() &&
+	                             (DrivenVeh->HasActiveDriver() || DrivenVeh->GetController() != nullptr);
 
 	if (!CupSled::Core::ShouldCleanupOfflinePioneer(Cand))
 	{
@@ -5543,7 +5673,8 @@ void UCupSledSubsystem::RunOfflineAndAbandonedCleanupOnAuthority(bool bIncludeAb
 				continue;
 			}
 			const AFGCharacterPlayer* Driver = Cart->GetDriver();
-			const bool bHasOnlineDriver = IsValid(Driver) && ActiveOnlineChars.Contains(Driver);
+			const bool bHasOnlineDriver = (IsValid(Driver) && ActiveOnlineChars.Contains(Driver)) ||
+			                              Cart->HasActiveDriver() || (Cart->GetController() != nullptr);
 
 			CupSled::Core::FAbandonedCartCandidate CartCand;
 			CartCand.bIsValid = true;

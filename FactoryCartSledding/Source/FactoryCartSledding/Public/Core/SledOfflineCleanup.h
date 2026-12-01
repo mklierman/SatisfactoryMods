@@ -47,12 +47,42 @@ struct FOfflinePioneerCandidate
 	bool bIsLocallyControlled = false;
 	bool bHasActivePlayerState = false;
 	bool bInActiveRagdollWipeout = false;
+	bool bDrivingActiveVehicle = false;
 };
 
 inline bool ShouldCleanupOfflinePioneer(const FOfflinePioneerCandidate& C)
 {
 	return C.bIsValid && !C.bBeingDestroyed && !C.bInActiveOnlineSet && !C.bHasController && !C.bIsPossessed &&
-	       !C.bIsLocallyControlled && !C.bHasActivePlayerState && !C.bInActiveRagdollWipeout;
+	       !C.bIsLocallyControlled && !C.bHasActivePlayerState && !C.bInActiveRagdollWipeout &&
+	       !C.bDrivingActiveVehicle;
+}
+
+struct FPersonalSledOwnerState
+{
+	bool bOwnerValid = false;
+	bool bOwnerBeingDestroyed = false;
+	bool bOwnerInActiveOnlineSet = false;
+	bool bOwnerHasController = false;
+	bool bOwnerIsPossessed = false;
+	bool bOwnerHasActivePlayerState = false;
+	bool bOwnerDrivingThisSled = false;
+	bool bSledHasAnyOnlineDriver = false;
+	bool bSledInActiveRagdollWipeout = false;
+};
+
+inline bool ShouldDestroyPersonalSledForOfflineOwner(const FPersonalSledOwnerState& S)
+{
+	if (S.bSledHasAnyOnlineDriver || S.bSledInActiveRagdollWipeout)
+	{
+		return false;
+	}
+	if (!S.bOwnerValid || S.bOwnerBeingDestroyed)
+	{
+		return true;
+	}
+	const bool bOwnerOnline = S.bOwnerInActiveOnlineSet || S.bOwnerHasController || S.bOwnerIsPossessed ||
+	                          S.bOwnerHasActivePlayerState || S.bOwnerDrivingThisSled;
+	return !bOwnerOnline;
 }
 
 struct FAbandonedCartCandidate
