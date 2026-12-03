@@ -771,6 +771,35 @@ void UBHConnectorBuildableLibrary::AllowLiftAttachmentsInBlueprints(UObject* Wor
 	}
 }
 
+bool UBHConnectorBuildableLibrary::TryWriteBlueprint(AFGBlueprintSubsystem* BlueprintSubsystem,
+	const FBlueprintRecord& Record, const FTransform& BlueprintOrigin, const TArray<AFGBuildable*>& Buildables,
+	FIntVector Dimensions, bool bOverwriteConfirmed)
+{
+	if (!BlueprintSubsystem)
+	{
+		return false;
+	}
+
+	UFGBlueprintDescriptor* Existing = BlueprintSubsystem->GetBlueprintDescriptorByNameString(Record.BlueprintName);
+	if ((Existing != nullptr) != bOverwriteConfirmed)
+	{
+		return false;
+	}
+
+	FBlueprintRecord SaveRecord = Existing ? FBlueprintRecord{} : Record;
+	if (Existing)
+	{
+		// Use the stored name and metadata, including the original filename casing.
+		BlueprintSubsystem->GetBlueprintRecordForDescriptor(Existing, SaveRecord);
+		if (!SaveRecord.IsValid())
+		{
+			return false;
+		}
+	}
+	BlueprintSubsystem->WriteBlueprintToArchive(SaveRecord, BlueprintOrigin, Buildables, Dimensions);
+	return true;
+}
+
 void UBHConnectorBuildableLibrary::ReconnectSpawnedBuildable(
 	AFGBuildable* OriginalBuildable,
 	AFGBuildable* NewBuildable,
