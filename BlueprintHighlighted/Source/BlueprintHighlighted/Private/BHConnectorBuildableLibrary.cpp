@@ -3,6 +3,7 @@
 #include "Equipment/FGBuildGunDismantle.h"
 #include "FGBuildableSubsystem.h"
 #include "Patching/NativeHookManager.h"
+#include "FGBlueprintFunctionLibrary.h"
 #include "FGBlueprintSubsystem.h"
 #include "FGRecipeManager.h"
 #include "FGRecipe.h"
@@ -346,11 +347,8 @@ namespace
 			Inner->SetObjectPropertyValue(Array.GetRawPtr(Array.AddValue()), Passthrough);
 		}
 
+		// The replication notification would refresh the same instances again.
 		UBHConnectorBuildableLibrary::RefreshBuildableInstances(Lift);
-		if (UFunction* OnRep = AFGBuildableConveyorLift::StaticClass()->FindFunctionByName(TEXT("OnRep_SnappedPassthroughs")))
-		{
-			Lift->ProcessEvent(OnRep, nullptr);
-		}
 		Lift->ForceNetUpdate();
 	}
 
@@ -652,9 +650,20 @@ AFGBuildable* UBHConnectorBuildableLibrary::SpawnConnectorBuildableCopy(
 	// cleans up any stale connection references left over from spawning/serialization. It does
 	// NOT create new connections; that happens separately in ReconnectSpawnedBuildable once all
 	// buildables in the selection have been duplicated.
-	if (!NewBuildable->IsA<AFGBuildableRailroadTrack>())
+	if (NewBuildable->IsA<AFGBuildableConveyorLift>())
+	{
+		// FinishSpawning already ran the lift's connection setup through BeginPlay.
+		NewBuildable->AFGBuildable::PostSerializedFromBlueprint(/*isBlueprintWorld=*/true);
+	}
+	else if (!NewBuildable->IsA<AFGBuildableRailroadTrack>())
 	{
 		NewBuildable->PostSerializedFromBlueprint(/*isBlueprintWorld=*/true);
+	}
+
+	// This copy only lives until the blueprint is written; don't leave it tracked after cleanup.
+	if (NewBuildable->GetNetMode() != NM_DedicatedServer)
+	{
+		UFGBlueprintFunctionLibrary::RemoveStaticSignificance(NewBuildable);
 	}
 
 	return NewBuildable;
