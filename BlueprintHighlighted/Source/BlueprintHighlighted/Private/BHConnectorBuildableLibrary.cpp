@@ -3,17 +3,22 @@
 #include "Equipment/FGBuildGunDismantle.h"
 #include "FGBuildableSubsystem.h"
 #include "Patching/NativeHookManager.h"
+#include "FGBlueprintFunctionLibrary.h"
 #include "FGBlueprintSubsystem.h"
+#include "FGElevatorCabin.h"
 #include "FGRecipeManager.h"
 #include "FGRecipe.h"
 #include "FGSplineBuildableInterface.h"
 #include "FGCircuitConnectionComponent.h"
+#include "FGPowerConnectionComponent.h"
 #include "FGFactoryConnectionComponent.h"
 #include "FGPipeConnectionComponent.h"
 #include "FGRailroadTrackConnectionComponent.h"
 #include "Buildables/FGBuildable.h"
 #include "Buildables/FGBuildableConveyorAttachment.h"
 #include "Buildables/FGBuildableConveyorLift.h"
+#include "Buildables/FGBuildableElevator.h"
+#include "Buildables/FGBuildableFloodlight.h"
 #include "Buildables/FGBuildablePassthrough.h"
 #include "Buildables/FGBuildablePipeBase.h"
 #include "FGConnectionComponent.h"
@@ -28,6 +33,77 @@
 
 namespace
 {
+	bool IsCopiedPowerEndpoint(const UFGPowerConnectionComponent* Power, const AFGBuildable* Copy)
+	{
+		return IsValid(Copy) && IsValid(Power) && Power->GetOwner() == Copy && Power->IsRegistered();
+	}
+
+	bool ConnectCopiedFloorStopPower(
+		AFGBuildableElevator* Shaft,
+		UFGPowerConnectionComponent* ShaftPower,
+		const TArray<AFGBuildableElevatorFloorStop*>& Stops)
+	{
+		if (!IsCopiedPowerEndpoint(ShaftPower, Shaft))
+		{
+			return false;
+		}
+
+		TArray<TPair<AFGBuildableElevatorFloorStop*, UFGPowerConnectionComponent*>> StopPowerEndpoints;
+		for (AFGBuildableElevatorFloorStop* Stop : Stops)
+		{
+			if (!IsValid(Stop))
+			{
+				return false;
+			}
+			TInlineComponentArray<UFGPowerConnectionComponent*> Components(Stop);
+			if (Components.IsEmpty())
+			{
+				return false;
+			}
+			for (UFGPowerConnectionComponent* Power : Components)
+			{
+				if (!IsCopiedPowerEndpoint(Power, Stop))
+				{
+					return false;
+				}
+				StopPowerEndpoints.Emplace(Stop, Power);
+			}
+		}
+
+		for (const auto& Endpoint : StopPowerEndpoints)
+		{
+			if (!IsCopiedPowerEndpoint(ShaftPower, Shaft) || !IsCopiedPowerEndpoint(Endpoint.Value, Endpoint.Key))
+			{
+				return false;
+			}
+			ShaftPower->AddHiddenConnection(Endpoint.Value);
+		}
+		return true;
+	}
+
+	void UntrackTemporaryActor(AActor* Actor)
+	{
+		if (IsValid(Actor) && Actor->GetNetMode() != NM_DedicatedServer)
+		{
+			UFGBlueprintFunctionLibrary::RemoveStaticSignificance(Actor);
+		}
+	}
+
+	void DestroyElevatorCopies(AFGBuildableElevator* Shaft, const TArray<AFGBuildableElevatorFloorStop*>& Stops)
+	{
+		for (AFGBuildableElevatorFloorStop* Stop : Stops)
+		{
+			if (IsValid(Stop))
+			{
+				Stop->Destroy();
+			}
+		}
+		if (IsValid(Shaft))
+		{
+			Shaft->Destroy();
+		}
+	}
+
 	// Components are created from the same construction script when spawning from the same class,
 	// so matching by component name finds the equivalent connector on a freshly duplicated buildable.
 	template<typename TConnection>
@@ -346,11 +422,8 @@ namespace
 			Inner->SetObjectPropertyValue(Array.GetRawPtr(Array.AddValue()), Passthrough);
 		}
 
+		// The replication notification would refresh the same instances again.
 		UBHConnectorBuildableLibrary::RefreshBuildableInstances(Lift);
-		if (UFunction* OnRep = AFGBuildableConveyorLift::StaticClass()->FindFunctionByName(TEXT("OnRep_SnappedPassthroughs")))
-		{
-			Lift->ProcessEvent(OnRep, nullptr);
-		}
 		Lift->ForceNetUpdate();
 	}
 
@@ -548,12 +621,9 @@ AFGBuildable* UBHConnectorBuildableLibrary::SpawnConnectorBuildableCopy(
 		return BuildableToCopy;
 	}
 
-	// Wires are AFGBuildable themselves, so they show up in the dismantle-mode selection alongside
-	// everything else - but they only make sense once both endpoint buildables already have copies,
-	// which this generic path has no way to know. DuplicateWireBetweenNewBuildables is the only thing
-	// that should ever create a wire copy; spawning one here too would leave a second, connectionless
-	// wire actor sitting on top of it.
-	if (BuildableToCopy->IsA<AFGBuildableWire>())
+	// Wires and elevator assemblies are handled by their own copy passes.
+	if (BuildableToCopy->IsA<AFGBuildableWire>() || BuildableToCopy->IsA<AFGBuildableElevator>()
+		|| BuildableToCopy->IsA<AFGBuildableElevatorFloorStop>())
 	{
 		return nullptr;
 	}
@@ -646,18 +716,164 @@ AFGBuildable* UBHConnectorBuildableLibrary::SpawnConnectorBuildableCopy(
 		}
 	}
 
+	if (AFGBuildableFloodlight* OriginalFloodlight = Cast<AFGBuildableFloodlight>(BuildableToCopy))
+	{
+		if (AFGBuildableFloodlight* NewFloodlight = Cast<AFGBuildableFloodlight>(NewBuildable))
+		{
+			if (const FIntProperty* FixtureAngle = FindFProperty<FIntProperty>(AFGBuildableFloodlight::StaticClass(), TEXT("mFixtureAngle")))
+			{
+				NewFloodlight->SetFixtureAngle(FixtureAngle->GetPropertyValue_InContainer(OriginalFloodlight));
+			}
+		}
+	}
+
 	NewBuildable->FinishSpawning(Transform);
 
 	// This is the same hook the blueprint subsystem calls after loading a saved blueprint - it
 	// cleans up any stale connection references left over from spawning/serialization. It does
 	// NOT create new connections; that happens separately in ReconnectSpawnedBuildable once all
 	// buildables in the selection have been duplicated.
-	if (!NewBuildable->IsA<AFGBuildableRailroadTrack>())
+	if (NewBuildable->IsA<AFGBuildableConveyorLift>())
+	{
+		// FinishSpawning already ran the lift's connection setup through BeginPlay.
+		NewBuildable->AFGBuildable::PostSerializedFromBlueprint(/*isBlueprintWorld=*/true);
+	}
+	else if (!NewBuildable->IsA<AFGBuildableRailroadTrack>())
 	{
 		NewBuildable->PostSerializedFromBlueprint(/*isBlueprintWorld=*/true);
 	}
 
+	UntrackTemporaryActor(NewBuildable);
+
 	return NewBuildable;
+}
+
+void UBHConnectorBuildableLibrary::CopySelectedElevators(
+	UObject* WorldContextObject,
+	const TArray<AFGBuildable*>& SelectedBuildables,
+	TArray<AFGBuildable*>& NewBuildables,
+	TMap<AFGBuildable*, AFGBuildable*>& OldToNewBuildables,
+	int32& NumIgnored)
+{
+	static const FFloatProperty* ShaftHeightProperty = FindFProperty<FFloatProperty>(
+		AFGBuildableElevator::StaticClass(), TEXT("mHeight"));
+	static const FArrayProperty* FloorStopsProperty = FindFProperty<FArrayProperty>(
+		AFGBuildableElevator::StaticClass(), TEXT("mFloorStopInfos"));
+	static const FObjectPropertyBase* ShaftPowerProperty = FindFProperty<FObjectPropertyBase>(
+		AFGBuildableElevator::StaticClass(), TEXT("mPowerConnectionComponent"));
+	static const FObjectPropertyBase* StopElevatorProperty = FindFProperty<FObjectPropertyBase>(
+		AFGBuildableElevatorFloorStop::StaticClass(), TEXT("mElevator"));
+	AFGBuildableSubsystem* BuildableSubsystem = AFGBuildableSubsystem::Get(WorldContextObject);
+
+	for (AFGBuildable* Selected : SelectedBuildables)
+	{
+		AFGBuildableElevator* Original = Cast<AFGBuildableElevator>(Selected);
+		if (!IsValid(Original) || OldToNewBuildables.Contains(Original))
+		{
+			continue;
+		}
+
+		TArray<FElevatorFloorStopInfo> Stops;
+		Original->GetFloorStopInfos(Stops);
+		if (!BuildableSubsystem || !ShaftHeightProperty || !FloorStopsProperty || !ShaftPowerProperty || !StopElevatorProperty
+			|| Stops.Num() < 2 || Stops.ContainsByPredicate(
+			[](const FElevatorFloorStopInfo& Stop) { return !IsValid(Stop.FloorStop.Get()); }))
+		{
+			++NumIgnored;
+			continue;
+		}
+
+		const FTransform ShaftTransform = Original->GetActorTransform();
+		AFGBuildableElevator* Shaft = Cast<AFGBuildableElevator>(
+			BuildableSubsystem->BeginSpawnBuildable(Original->GetClass(), ShaftTransform));
+		if (!Shaft)
+		{
+			++NumIgnored;
+			continue;
+		}
+
+		TArray<AFGBuildableElevatorFloorStop*> NewStops;
+		for (const FElevatorFloorStopInfo& Stop : Stops)
+		{
+			auto* Copy = Cast<AFGBuildableElevatorFloorStop>(BuildableSubsystem->BeginSpawnBuildable(
+				Stop.FloorStop->GetClass(), Stop.FloorStop->GetActorTransform()));
+			if (!Copy)
+			{
+				break;
+			}
+			NewStops.Add(Copy);
+		}
+
+		if (NewStops.Num() != Stops.Num())
+		{
+			DestroyElevatorCopies(Shaft, NewStops);
+			++NumIgnored;
+			continue;
+		}
+
+		ShaftHeightProperty->SetPropertyValue_InContainer(Shaft, Original->GetElevatorHeight());
+		Shaft->SetBuiltWithRecipe(Original->GetBuiltWithRecipe());
+		Shaft->GetCustomizationData_Native() = Original->GetCustomizationData_Native();
+		Shaft->SetSongID(Original->GetSongID());
+
+		// Start the temporary shaft with no stops so its BeginPlay does not link power.
+		auto& CopiedFloorInfos = *FloorStopsProperty->ContainerPtrToValuePtr<TArray<FElevatorFloorStopInfo>>(Shaft);
+		CopiedFloorInfos.Reset();
+		Shaft->FinishSpawning(ShaftTransform);
+		if (!IsValid(Shaft))
+		{
+			DestroyElevatorCopies(Shaft, NewStops);
+			++NumIgnored;
+			continue;
+		}
+		UntrackTemporaryActor(Shaft);
+		if (AFGElevatorCabin* Cabin = Shaft->GetElevatorCabin(); IsValid(Cabin) && Cabin->GetOwningElevator() == Shaft)
+		{
+			UntrackTemporaryActor(Cabin);
+		}
+		auto* ShaftPower = Cast<UFGPowerConnectionComponent>(ShaftPowerProperty->GetObjectPropertyValue_InContainer(Shaft));
+
+		for (int32 Index = 0; Index < Stops.Num(); ++Index)
+		{
+			AFGBuildableElevatorFloorStop* OriginalStop = Stops[Index].FloorStop;
+			AFGBuildableElevatorFloorStop* Copy = NewStops[Index];
+			Copy->SetBuiltWithRecipe(OriginalStop->GetBuiltWithRecipe());
+			Copy->GetCustomizationData_Native() = OriginalStop->GetCustomizationData_Native();
+			// An orphaned floor stop destroys itself during BeginPlay.
+			StopElevatorProperty->SetObjectPropertyValue_InContainer(Copy, Shaft);
+			Copy->FinishSpawning(OriginalStop->GetActorTransform());
+			UntrackTemporaryActor(Copy);
+		}
+
+		if (!ConnectCopiedFloorStopPower(Shaft, ShaftPower, NewStops))
+		{
+			DestroyElevatorCopies(Shaft, NewStops);
+			++NumIgnored;
+			continue;
+		}
+
+		for (int32 Index = 0; Index < Stops.Num(); ++Index)
+		{
+			FElevatorFloorStopInfo& Info = Stops[Index];
+			AFGBuildableElevatorFloorStop* Copy = NewStops[Index];
+			NewBuildables.Add(Copy);
+			OldToNewBuildables.Add(Info.FloorStop.Get(), Copy);
+			Info.FloorStop = Copy;
+			Info.CachedIconTexture = nullptr;
+		}
+		CopiedFloorInfos = MoveTemp(Stops);
+		NewBuildables.Add(Shaft);
+		OldToNewBuildables.Add(Original, Shaft);
+	}
+
+	for (AFGBuildable* Selected : SelectedBuildables)
+	{
+		if (IsValid(Selected) && Selected->IsA<AFGBuildableElevatorFloorStop>()
+			&& !OldToNewBuildables.Contains(Selected))
+		{
+			++NumIgnored;
+		}
+	}
 }
 
 AFGBuildableWire* UBHConnectorBuildableLibrary::DuplicateWireBetweenNewBuildables(
@@ -760,6 +976,35 @@ void UBHConnectorBuildableLibrary::AllowLiftAttachmentsInBlueprints(UObject* Wor
 			BlueprintSubsystem->mIgnoreRecipeRequirements.AddUnique(LiftAttachmentClass);
 		}
 	}
+}
+
+bool UBHConnectorBuildableLibrary::TryWriteBlueprint(AFGBlueprintSubsystem* BlueprintSubsystem,
+	const FBlueprintRecord& Record, const FTransform& BlueprintOrigin, const TArray<AFGBuildable*>& Buildables,
+	FIntVector Dimensions, bool bOverwriteConfirmed)
+{
+	if (!BlueprintSubsystem)
+	{
+		return false;
+	}
+
+	UFGBlueprintDescriptor* Existing = BlueprintSubsystem->GetBlueprintDescriptorByNameString(Record.BlueprintName);
+	if ((Existing != nullptr) != bOverwriteConfirmed)
+	{
+		return false;
+	}
+
+	FBlueprintRecord SaveRecord = Existing ? FBlueprintRecord{} : Record;
+	if (Existing)
+	{
+		// Use the stored name and metadata, including the original filename casing.
+		BlueprintSubsystem->GetBlueprintRecordForDescriptor(Existing, SaveRecord);
+		if (!SaveRecord.IsValid())
+		{
+			return false;
+		}
+	}
+	BlueprintSubsystem->WriteBlueprintToArchive(SaveRecord, BlueprintOrigin, Buildables, Dimensions);
+	return true;
 }
 
 void UBHConnectorBuildableLibrary::ReconnectSpawnedBuildable(
