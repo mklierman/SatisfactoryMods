@@ -5,8 +5,7 @@
 #include "GraffitiSubsystem.h"
 #include "Net/UnrealNetwork.h"
 
-AFGBuildableGraffitiContainer::AFGBuildableGraffitiContainer(const FObjectInitializer& ObjectInitializer)
-	: Super(ObjectInitializer)
+AFGBuildableGraffitiContainer::AFGBuildableGraffitiContainer(const FObjectInitializer& ObjectInitializer) : Super(ObjectInitializer)
 {
 	bReplicates = true;
 	PrimaryActorTick.bCanEverTick = true;

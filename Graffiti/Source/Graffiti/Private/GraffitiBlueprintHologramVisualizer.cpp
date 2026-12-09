@@ -15,10 +15,7 @@ UGraffitiBlueprintHologramVisualizer::UGraffitiBlueprintHologramVisualizer()
 	PrimaryComponentTick.bStartWithTickEnabled = false;
 }
 
-void UGraffitiBlueprintHologramVisualizer::Initialize(
-	AFGBlueprintHologram* BlueprintHologram,
-	const AFGBuildableGraffitiContainer* Container,
-	USceneComponent* BuildableRoot)
+void UGraffitiBlueprintHologramVisualizer::Initialize(AFGBlueprintHologram* BlueprintHologram, const AFGBuildableGraffitiContainer* Container, USceneComponent* BuildableRoot)
 {
 	if (!IsValid(BlueprintHologram) || !IsValid(Container) || !IsValid(BuildableRoot))
 	{

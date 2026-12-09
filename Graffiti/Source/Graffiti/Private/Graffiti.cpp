@@ -6,10 +6,7 @@
 
 namespace
 {
-	void CreateGraffitiBlueprintVisualization(
-		AFGBlueprintHologram* BlueprintHologram,
-		AFGBuildable* Buildable,
-		USceneComponent* BuildableRoot)
+	void CreateGraffitiBlueprintVisualization(AFGBlueprintHologram* BlueprintHologram, AFGBuildable* Buildable,	USceneComponent* BuildableRoot)
 	{
 		const AFGBuildableGraffitiContainer* Container = Cast<AFGBuildableGraffitiContainer>(Buildable);
 		if (!IsValid(BlueprintHologram) || !IsValid(Container) || !IsValid(BuildableRoot))

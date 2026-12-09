@@ -102,15 +102,7 @@ bool UGraffitiBlueprintLibrary::GetRandomGraffitiIcon(UObject* WorldContext, boo
 	return OutPersistentIconId.IconID != INDEX_NONE;
 }
 
-bool UGraffitiBlueprintLibrary::RequestSprayGraffiti(
-	UObject* WorldContext,
-	const FPersistentGlobalIconId& IconId,
-	float Size,
-	float RollDegrees,
-	float MaximumDistance,
-	bool MirrorHorizontal,
-	bool SnapToGrid,
-	float GridSize)
+bool UGraffitiBlueprintLibrary::RequestSprayGraffiti(UObject* WorldContext, const FPersistentGlobalIconId& IconId, float Size, float RollDegrees, float MaximumDistance, bool MirrorHorizontal, bool SnapToGrid, float GridSize)
 {
 	if (UGraffitiRemoteCallObject* RCO = UGraffitiRemoteCallObject::Get(WorldContext))
 	{
