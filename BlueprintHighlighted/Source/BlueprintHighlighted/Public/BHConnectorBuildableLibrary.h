@@ -4,18 +4,15 @@
 #include "Kismet/BlueprintFunctionLibrary.h"
 #include "Buildables/FGBuildableFactory.h"
 #include "Equipment/FGBuildGunDismantle.h"
+#include "FGFactoryBlueprintTypes.h"
 #include "BHConnectorBuildableLibrary.generated.h"
 
 class AFGBuildable;
 class AFGBuildableWire;
+class AFGBlueprintSubsystem;
 class UFGCircuitConnectionComponent;
 
-/**
- * Spawns connector-type buildables (belts, pipes, hypertube, rail, lifts) that SpawnBuildableFromClass
- * cannot handle, since those need spline/connection data copied from the source, not just a Transform.
- * See conversation notes: BH_Mixin_BuildGun's SpawnNewBuildable/HandleIgnoredBuildables blocklist these
- * types entirely because of this gap.
- */
+/** Copies buildable state and connections for the Quick Blueprint capture graph. */
 UCLASS()
 class BLUEPRINTHIGHLIGHTED_API UBHConnectorBuildableLibrary : public UBlueprintFunctionLibrary
 {
@@ -33,6 +30,15 @@ public:
 		AFGBuildable* BuildableToCopy,
 		TSubclassOf<AFGBuildable> BuildableClass,
 		const FTransform& Transform);
+
+	/** Copies selected personnel elevator shafts with all their floor stops before the ordinary spawn pass. */
+	UFUNCTION(BlueprintCallable, Category = "BlueprintHighlighted", meta = (WorldContext = "WorldContextObject"))
+	static void CopySelectedElevators(
+		UObject* WorldContextObject,
+		const TArray<AFGBuildable*>& SelectedBuildables,
+		UPARAM(ref) TArray<AFGBuildable*>& NewBuildables,
+		UPARAM(ref) TMap<AFGBuildable*, AFGBuildable*>& OldToNewBuildables,
+		UPARAM(ref) int32& NumIgnored);
 
 	/**
 	 * Second-pass helper for wires: wires aren't spline buildables, they're just a connection between
@@ -76,6 +82,10 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "BlueprintHighlighted", meta = (WorldContext = "WorldContextObject"))
 	static void AllowLiftAttachmentsInBlueprints(UObject* WorldContextObject);
+
+	UFUNCTION(BlueprintCallable, Category = "BlueprintHighlighted")
+	static bool TryWriteBlueprint(AFGBlueprintSubsystem* BlueprintSubsystem, const FBlueprintRecord& Record,
+		const FTransform& BlueprintOrigin, const TArray<AFGBuildable*>& Buildables, FIntVector Dimensions, bool bOverwriteConfirmed);
 
 	UFUNCTION(BlueprintCallable, Category = "BlueprintHighlighted")
 	static AActor* GetFirstHighlightedDismantleActor(UFGBuildGunStateDismantle* DismantleState);
