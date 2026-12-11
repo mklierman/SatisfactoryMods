@@ -4,39 +4,49 @@
 #include "Components/ActorComponent.h"
 #include "FGPowerConnectionComponent.h"
 #include "Buildables/FGBuildablePowerPole.h"
+#include "Hologram/FGBuildableHologram.h"
 #include "SessionSettings/SessionSettingsManager.h"
-#include "DCE_ConfigurationStruct.h"
 
 DEFINE_LOG_CATEGORY(DaisyChainEverythingModule_Log);
 
 void FDaisyChainEverythingModule::StartupModule() {
 	AFGBuildable* bCDO = GetMutableDefault<AFGBuildable>();
 #if !WITH_EDITOR
-	SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGBuildable::BeginPlay, bCDO, []( AFGBuildable* self)
+	SUBSCRIBE_METHOD_VIRTUAL_AFTER(AFGBuildable::BeginPlay, bCDO, [](AFGBuildable* self)
 		{
-			USessionSettingsManager* SessionSettings = self->GetWorld()->GetSubsystem<USessionSettingsManager>();
-			auto minConnections = (int)SessionSettings->GetFloatOptionValue("DaisyChainEverything.MinConnections");
-			//auto config = FDCE_ConfigurationStruct::GetActiveConfig(self->GetWorld());
-			auto IgnorePowerPoles = SessionSettings->GetBoolOptionValue("DaisyChainEverything.IgnorePowerPolesBool");
-			if (IgnorePowerPoles)
+			ApplyConnectionLimit(self);
+		});
+
+	AFGBuildableHologram* hg = GetMutableDefault<AFGBuildableHologram>();
+	SUBSCRIBE_METHOD_VIRTUAL(AFGBuildableHologram::ConfigureComponents, hg, [](auto& scope, const AFGBuildableHologram* self, AFGBuildable* inBuildable)
+		{
+			if (inBuildable && inBuildable->HasAuthority() && self->IsUpgrade())
 			{
-				auto PowerPole = Cast< AFGBuildablePowerPole>(self);
-				if (PowerPole)
-				{
-					return;
-				}
-			}
-			//auto MinNumConn = config.GlobalSetToInt;
-			TInlineComponentArray<UFGPowerConnectionComponent*> powerConns(self);
-			for (int i = 0; i < powerConns.Num(); i++)
-			{
-				if (powerConns[i]->mMaxNumConnectionLinks < minConnections)
-				{
-					powerConns[i]->mMaxNumConnectionLinks = minConnections;
-				}
+				// Vanilla destroys wires that cannot fit on the replacement connector.
+				ApplyConnectionLimit(inBuildable);
 			}
 		});
 #endif
+}
+
+void FDaisyChainEverythingModule::ApplyConnectionLimit(AFGBuildable* buildable)
+{
+	USessionSettingsManager* SessionSettings = buildable->GetWorld()->GetSubsystem<USessionSettingsManager>();
+	auto minConnections = (int)SessionSettings->GetFloatOptionValue("DaisyChainEverything.MinConnections");
+	auto IgnorePowerPoles = SessionSettings->GetBoolOptionValue("DaisyChainEverything.IgnorePowerPolesBool");
+	if (IgnorePowerPoles && Cast<AFGBuildablePowerPole>(buildable))
+	{
+		return;
+	}
+
+	TInlineComponentArray<UFGPowerConnectionComponent*> powerConns(buildable);
+	for (int i = 0; i < powerConns.Num(); i++)
+	{
+		if (powerConns[i]->mMaxNumConnectionLinks < minConnections)
+		{
+			powerConns[i]->mMaxNumConnectionLinks = minConnections;
+		}
+	}
 }
 
 
