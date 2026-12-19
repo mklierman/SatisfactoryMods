@@ -37,6 +37,11 @@ void FNodePurityConfiguratorModule::ShutdownModule()
 
 void FNodePurityConfiguratorModule::NodeBeginPlay(AFGResourceNode* self, bool isWell)
 {
+	if (!self->HasAuthority())
+	{
+		return;
+	}
+
 	USessionSettingsManager* SessionSettings = self->GetWorld()->GetSubsystem<USessionSettingsManager>();
 	auto purityInt = SessionSettings->GetIntOptionValue("NodePurityConfigurator.Purity");
 	//UE_LOGFMT(Log_NodePurityConfigurator, Display, "PurityInt = {0}", purityInt);
@@ -44,6 +49,7 @@ void FNodePurityConfiguratorModule::NodeBeginPlay(AFGResourceNode* self, bool is
 	{
 		auto newPurity = IntToPurity(purityInt);
 		self->mPurity = newPurity;
+		self->SetResourcePurityOverride(newPurity);
 		return;
 	}
 
@@ -59,6 +65,7 @@ void FNodePurityConfiguratorModule::NodeBeginPlay(AFGResourceNode* self, bool is
 		//UE_LOGFMT(Log_NodePurityConfigurator, Display, "randValue = {0}", randValue);
 		auto newPurity = IntToPurity(randValue);
 		self->mPurity = newPurity;
+		self->SetResourcePurityOverride(newPurity);
 		return;
 	}
 
@@ -143,6 +150,11 @@ void FNodePurityConfiguratorModule::NodeBeginPlay(AFGResourceNode* self, bool is
 
 void FNodePurityConfiguratorModule::SatelliteBeginPlay(AFGResourceNodeFrackingSatellite* self)
 {
+	if (!self->HasAuthority())
+	{
+		return;
+	}
+
 	auto node = Cast<AFGResourceNode>(self);
 	if (node)
 	{
@@ -179,6 +191,7 @@ bool FNodePurityConfiguratorModule::AssignPurityFromArray(TMap<int32, int32>& Pu
 	{
 		auto newPurity = IntToPurity(*savedPurity);
 		self->mPurity = newPurity;
+		self->SetResourcePurityOverride(newPurity);
 		return true;
 	}
 
